@@ -1,66 +1,91 @@
-# Moko on Linux (user-local install)
+# Moko Linux installer
 
-This directory contains a self-contained Linux runtime for the Windows Moko
-installer (Moko 1.0.0). It is laid out like the current install:
+This repo builds a runnable Linux install of **Moko** from the official
+Windows installer. It does **not** ship Moko or Electron.
 
-```
-moko-linux/
-├── opt/moko/electron/      Electron 43.8.7 runtime
-│   └── resources/
-│       ├── app.asar        patched app payload (shim + input-cap patch)
-│       ├── app-original.asar  untouched original payload
-│       └── app.asar.unpacked/  native helpers
-├── bin/moko               launcher (auto-detects Wayland vs X11)
-├── share/applications/moko.desktop
-└── share/icons/hicolor/256x256/apps/moko.png
-```
+`install.sh` takes the Windows Moko installer (`.exe`), extracts the app
+payload, downloads the matching official Linux Electron runtime, applies a
+small Linux compatibility patch set to the app bundle, and assembles a local
+install you can launch on Linux.
 
-## What was patched in `app.asar`
+## What the script does
 
-1. **Float16 canvas upload shim** (prepended to the renderer bundle):
-   - Chromium on Linux cannot `copyExternalImageToTexture` from any float16 2D
-     canvas to a WebGPU texture.
+When you run `./install.sh` (or pass the `.exe` path as an argument):
+
+- If launched from a file browser (no terminal), it reopens itself in a
+  terminal window.
+- Prompts for the Windows installer path in the terminal (you can drag and drop
+  the `.exe` into the terminal).
+- Extracts the NSIS payload from the Windows installer and reads its Electron
+  version.
+- Downloads the matching official Linux Electron runtime (`linux-x64`) from the
+  Electron releases.
+- Extracts `app.asar`, applies the Linux patches (see below), and repacks it
+  (keeps the original as `app-original.asar`).
+- Assembles the runtime under `opt/moko/electron/` in this directory.
+- Installs user-local integration:
+  - `~/.local/bin/moko` (symlink to `bin/moko`)
+  - `~/.local/share/applications/moko.desktop` (app launcher entry)
+  - `~/.local/share/icons/hicolor/256x256/apps/moko.png`
+
+## Linux patches applied to `app.asar`
+
+1. **Float16 canvas upload shim** (prepended to the renderer/worker bundles):
+   - Chromium on Linux cannot `copyExternalImageToTexture` from a float16 2D
+     canvas into a WebGPU texture.
    - For 8-bit destinations, the shim draws the float16 canvas into a cached
-     8-bit scratch canvas (GPU-side) and then lets the normal 8-bit copy run.
-   - For `rgba16float` destinations, it does the exact float16 conversion via
-     `getImageData(..., {pixelFormat:'rgba-float16'})` + `writeTexture`,
+     8-bit scratch canvas (GPU-side), then uses the normal 8-bit copy path.
+   - For `rgba16float` destinations, it performs the exact float16 conversion
+     via `getImageData(..., {pixelFormat:'rgba-float16'})` + `writeTexture`,
      handling premultiplication, `flipY`, and sub-rect origins.
 
-2. **Input-drain loop patch** (in the minified renderer bundle):
+2. **Input-drain loop patch** (main renderer bundle):
    - When the paint queue was backed up, the input loop `break`ed early,
-     dropping queued pointer events (cut-off lines).
-   - Changed that `break` to `continue`, so input is no longer discarded.
+     dropping queued pointer events (cut-off strokes).
+   - Changed that `break` to `continue` so queued input is drained instead.
 
-## Rebuilding from the Windows installer
+## Requirements
 
-Run `./install.sh` from this directory (or pass the installer path as an
-argument). If launched from a file browser, it opens a terminal window
-automatically. It then prompts for the .exe path in the terminal (you can
-drag and drop the installer onto the terminal), and:
+`bash`, `7z`, `curl` (or `wget`), `python3`, and either `asar` (npm package)
+or `npx` (used for `asar extract`/`asar pack`).
 
-1. extracts the payload embedded in the NSIS/7z installer,
-2. downloads the official Linux Electron runtime (same version as the payload),
-3. extracts `app.asar`, prepends the float16 canvas upload shim to the
-   affected bundles, applies the input-drain patch, and repacks it,
-4. reassembles the layout above (the launcher, desktop entry and icon are
-   copied from this repository's `bin/` and `share/`), then installs
-   user-local integration (`~/.local/bin/moko` symlink, desktop entry, icon).
-
-Requirements: `bash`, `7z`, `curl` (or `wget`), `python3`, and either
-`asar` (npm package) or `npx` (used for `asar extract`/`asar pack`).
-
-## Running
+## Usage
 
 ```bash
-~/Projects/moko-linux/bin/moko            # new window
-~/Projects/moko-linux/bin/moko file.psd   # open a document
+./install.sh /path/to/Moko-1.0.0-windows-x64-setup.exe
 ```
 
-The launcher picks `--ozone-platform=wayland` when `WAYLAND_DISPLAY` is set,
-otherwise `--ozone-platform=x11`.
+Or run `./install.sh` with no arguments and drag/drop the `.exe` when prompted.
+
+After install:
+
+```bash
+moko                 # launch
+moko file.psd        # open a document
+```
+
+You can also launch Moko from your desktop app launcher (the installed
+`moko.desktop` entry).
+
+The launcher auto-selects `--ozone-platform=wayland` when `WAYLAND_DISPLAY` is
+set, otherwise `x11`.
+
+## Layout created by the installer
+
+```
+opt/moko/electron/            downloaded Linux Electron runtime
+  resources/
+    app.asar                  patched Moko app payload
+    app-original.asar         original unpatched payload
+    app.asar.unpacked/        native helpers from the payload
+bin/moko                      launcher
+share/applications/moko.desktop
+share/icons/hicolor/256x256/apps/moko.png
+```
 
 ## Notes
 
-- The original payload is preserved as `app-original.asar`.
-- The Windows installer remains untouched at `~/Downloads/Moko-1.0.0-windows-x64-setup.exe`.
-- Licensing is unchanged: the account is signed in (trial) and used from the normal profile.
+- The original Windows installer is not modified.
+- Moko licensing/sign-in behavior is unchanged (uses the normal Moko profile).
+- The downloaded Electron runtime is the official release matching the version
+  embedded in the Windows installer.
