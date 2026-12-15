@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Moko
+Comment=Digital painting
+Exec=/home/twdoor/.local/bin/moko %F
+Icon=moko
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+StartupWMClass=Moko
+MimeType=application/x-moko;image/x-psd;image/vnd.adobe.photoshop;image/png;image/jpeg;image/tiff;image/webp;image/bmp;image/svg+xml;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/home/twdoor/.local/bin/moko

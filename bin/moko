@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Moko (Windows build) on the official Linux Electron runtime.
+# The bundled app.asar is the original release payload; the only local change
+# is a renderer-side compatibility shim for Chromium's broken float16 canvas
+# upload on Linux (applied inside the asar, app-original.asar kept beside it).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+ROOT="$(dirname "$HERE")/opt/moko/electron"
+
+# Running under `ELECTRON_RUN_AS_NODE=1` would start Node instead of the app.
+unset ELECTRON_RUN_AS_NODE
+
+platform="x11"
+if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+  platform="wayland"
+fi
+
+args=(
+  --no-sandbox
+  --password-store=gnome-libsecret
+  "--ozone-platform=$platform"
+)
+
+exec "$ROOT/electron" "${args[@]}" "$@"
