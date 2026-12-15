@@ -1,30 +1,26 @@
 #!/usr/bin/env bash
-# install.sh - build the Moko Linux runtime from the official Windows installer.
-#
-# Usage:
-#   ./install.sh [path/to/Moko-1.0.0-windows-x64-setup.exe]
-#
-# With no argument, prompt in a terminal for the installer path.
-#
-# What it does:
-#   1. extracts the payload embedded in the NSIS/7z installer
-#   2. downloads the official Linux Electron runtime (same version as the payload)
-#   3. extracts app.asar, applies the Linux compatibility patches
-#      (float16 canvas upload shim + input-drain fix), and repacks it
-#   4. assembles the runtime layout (opt/moko/electron, bin/moko,
-#      share/applications/moko.desktop, share/icons/...), using the
-#      launcher and desktop files from the repository this script lives in.
-#
-# Requirements: bash, 7z, curl (or wget), python3, and either `asar`
-# (npm package) or `npx` (used for asar extract/pack).
-
+# Build a user-local Linux install from the official Moko Windows installer.
 set -euo pipefail
 
 SCRIPT="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname "$SCRIPT")"
-TARGET="$(readlink -m "${TARGET:-$SCRIPT_DIR}")"
+TARGET="$(readlink -m "${TARGET:-$HOME/.local/share/moko-linux}")"
+LOCAL_BIN="$HOME/.local/bin"
+LOCAL_APPS="$HOME/.local/share/applications"
+LOCAL_ICONS="$HOME/.local/share/icons/hicolor/256x256/apps"
+RUNTIME="$TARGET/opt/moko/electron"
 
-die() { echo "install.sh: error: $*" >&2; exit 1; }
+die() { echo "Moko setup stopped. $*" >&2; exit 1; }
+has() { command -v "$1" >/dev/null 2>&1; }
+
+case "${1:-}" in
+  -h|--help)
+    echo "Usage: ./install.sh [path/to/Moko-setup.exe]"
+    echo "Run without arguments to choose the Windows installer."
+    echo "Moko will be installed in $TARGET"
+    exit 0 ;;
+esac
+(( $# <= 1 )) || die 'Give one .exe path. Put quotes around paths with spaces.'
 
 # Only the interactive prompt needs a terminal. An explicit .exe also works
 # when invoked from a script with no TTY.
@@ -50,259 +46,198 @@ if [ "$#" -eq 0 ] && [ ! -t 0 ] && [ "${MOKO_INSTALL_IN_TERMINAL:-0}" != "1" ]; 
   die "no terminal emulator found (run this script from a terminal)"
 fi
 
-# --- locate the installer (interactive) -------------------------------------
-clean_path() {
-  local p="$1"
-  # trim leading/trailing whitespace
-  p="${p#"${p%%[![:space:]]*}"}"
-  p="${p%"${p##*[![:space:]]}"}"
-  # strip surrounding quotes (from drag-and-drop / manual quoting)
-  if [[ "$p" == \"*\" ]]; then p="${p#\"}"; p="${p%\"}"; fi
-  if [[ "$p" == \'*\' ]]; then p="${p#\'}"; p="${p%\'}"; fi
-  # if path exists as-is, keep it; otherwise try unescaping drag-and-drop escapes
-  if [ ! -e "$p" ] && [[ "$p" == *\\* ]]; then
-    local unescaped
-    unescaped="$(printf '%b' "$p" 2>/dev/null || true)"
-    if [ -n "$unescaped" ] && [ -e "$unescaped" ]; then
-      p="$unescaped"
-    else
-      # common drag-and-drop form: backslash-escaped spaces/special chars
-      local u="$p"
-      u="${u//\\ / }"; u="${u//\\(/(}"; u="${u//\\)/)}"; u="${u//\\&/&}"; u="${u//\\'/\'}"
-      if [ -e "$u" ]; then p="$u"; fi
-    fi
+echo "Moko for Linux · unofficial installer"
+(( EUID != 0 )) || die "Run this as your desktop user, without sudo."
+[[ $(uname -sm) == 'Linux x86_64' ]] || die "This installer needs a 64-bit Intel or AMD Linux PC."
+
+for file in bin/moko share/applications/moko.desktop share/icons/hicolor/256x256/apps/moko.png \
+            patches/float16.js patches/pen-pressure.js; do
+  [[ -f "$SCRIPT_DIR/$file" ]] ||
+    die "Missing $file. Download and extract the whole project, or use the curl command in the README."
+done
+
+# Report all missing tools at once. Never install system packages automatically.
+missing=()
+if has 7z; then
+  ZIP=7z
+elif has 7zz; then
+  ZIP=7zz
+else
+  missing+=(7zip)
+fi
+has python3 || missing+=(python3)
+has curl || has wget || missing+=(curl)
+if has asar; then
+  ASAR=(asar)
+elif has npx && has node; then
+  # Older distributions ship Node versions below the requirement for asar 4.
+  IFS=. read -r major minor _ <<< "$(node -p 'process.versions.node')"
+  if (( major > 22 || (major == 22 && minor >= 12) )); then
+    ASAR=(npx --yes --no-progress @electron/asar@4.3.4)
+  else
+    ASAR=(npx --yes --no-progress @electron/asar@3.4.1)
   fi
-  printf '%s' "$p"
+else
+  missing+=(npm)
+fi
+if (( ${#missing[@]} )); then
+  echo "Missing packages: ${missing[*]}" >&2
+  if has apt-get; then
+    manager="sudo apt install"
+  elif has dnf; then
+    manager="sudo dnf install"
+  elif has pacman; then
+    manager="sudo pacman -S"
+    missing=("${missing[@]/python3/python}")
+  elif has zypper; then
+    manager="sudo zypper install"
+  else
+    die "Install the missing packages with your package manager and try again."
+  fi
+  echo "Run the following command, then start Moko setup again." >&2
+  echo "  $manager ${missing[*]}" >&2
+  exit 1
+fi
+
+# Accept literal paths, terminal drag-and-drop quoting and local file URLs.
+clean_path() {
+  python3 - "$1" <<'PY'
+import os, shlex, sys
+from urllib.parse import unquote, urlsplit
+
+path = sys.argv[1]
+if not os.path.isfile(path):
+    path = path.strip()
+    try:
+        parts = shlex.split(path)
+    except ValueError:
+        parts = []
+    if len(parts) == 1 and not os.path.isfile(path):
+        path = parts[0]
+    if path.startswith('file://'):
+        url = urlsplit(path)
+        if url.netloc in ('', 'localhost'):
+            path = unquote(url.path)
+    path = os.path.expanduser(path)
+print(os.path.abspath(path) if path else '')
+PY
 }
 
-if [ "$#" -ge 1 ]; then
-  EXE="$1"
+choose_installer() {
+  local downloads="$HOME/Downloads" configured answer i file
+  if has xdg-user-dir; then
+    configured="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
+    if [[ -d "$configured" && "$configured" != "$HOME" ]]; then
+      downloads="$configured"
+    fi
+  fi
+  local files=()
+  for file in "$downloads"/[Mm][Oo][Kk][Oo]*.[Ee][Xx][Ee]; do
+    [[ -f "$file" ]] && files+=("$file")
+  done
+
+  echo "Use the official Moko Windows x64 installer (.exe) from https://moko.art/"
+  echo "Setup extracts it without running it. Press Ctrl+C to cancel."
+  for i in "${!files[@]}"; do
+    printf '  %d) %s\n' "$((i+1))" "${files[i]}"
+  done
+  if (( ${#files[@]} == 1 )); then
+    echo "Press Enter to use this file, or drop another .exe here."
+  elif (( ${#files[@]} > 1 )); then
+    echo "Type the number of the file to use, or drop another .exe here."
+  else
+    echo "Drag the .exe into this terminal or paste its path, then press Enter."
+  fi
+  while true; do
+    read -r -p "Moko installer > " answer || die "No file selected."
+    if [[ -z "$answer" && ${#files[@]} == 1 ]]; then answer=1; fi
+    if (( ${#files[@]} )) && [[ "$answer" =~ ^[1-9][0-9]{0,5}$ ]]; then
+      if (( answer > ${#files[@]} )); then
+        echo "Choose a number from the list or drag the .exe here."
+        continue
+      fi
+      answer="${files[answer-1]}"
+    fi
+    EXE="$(clean_path "$answer")"
+    if [[ ! -f "$EXE" ]]; then
+      echo "File not found. Drop the downloaded .exe here and press Enter."
+    elif [[ "${EXE,,}" != *.exe ]]; then
+      echo "Choose the Windows .exe file, not a ZIP or Mac installer."
+    else
+      return 0
+    fi
+  done
+}
+
+if (( $# )); then
+  EXE="$(clean_path "$1")"
+  [[ -f "$EXE" ]] || die "File not found: $1"
+  [[ "${EXE,,}" == *.exe ]] || die "Choose the Moko Windows installer ending in .exe."
 else
-  echo "Drag and drop the Moko Windows installer (.exe) here, then press Enter."
-  echo "(Or type/paste the path manually.)"
-  read -r -p "> " EXE
-fi
-EXE="$(clean_path "${EXE:-}")"
-[ -n "$EXE" ] || die "no installer path given"
-[ -f "$EXE" ] || die "not a file: $EXE"
-case "$EXE" in
-  *.exe) ;;
-  *) die "not an .exe file: $EXE" ;;
-esac
-
-command -v 7z >/dev/null 2>&1 || die "7z is required"
-command -v python3 >/dev/null 2>&1 || die "python3 is required"
-command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "curl or wget is required"
-
-# asar for extract/pack of app.asar
-if command -v asar >/dev/null 2>&1; then
-  ASAR=(asar)
-elif command -v npx >/dev/null 2>&1; then
-  ASAR=(npx --yes asar)
-else
-  die "asar not found (need the 'asar' npm package or npx)"
-fi
-
-WORK="$(mktemp -d "${TMPDIR:-/tmp/opencode}/moko-install.XXXXXX" 2>/dev/null || mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
-# --- extract the payload embedded in the NSIS installer ------------------
-PAYLOAD="$WORK/payload"
-mkdir -p "$PAYLOAD"
-echo "==> Extracting installer payload..."
-7z x "$EXE" -y -o"$PAYLOAD" >/dev/null 2>&1
-
-NESTED="$(find "$PAYLOAD" -name 'app-*.7z' -print -quit || true)"
-[ -n "$NESTED" ] || die "could not find the embedded payload archive (app-*.7z)"
-REL="${NESTED#"$PAYLOAD"/}"
-( cd "$PAYLOAD" && 7z x "$REL" -y ) >/dev/null 2>&1
-
-[ -f "$PAYLOAD/version" ] || die "payload version file not found"
-VER="$(tr -d '[:space:]' < "$PAYLOAD/version")"
-[ -n "$VER" ] || die "could not determine the Electron version from the payload"
-echo "==> Payload Electron version: $VER"
-
-# --- download the official Linux Electron runtime --------------------------
-echo "==> Downloading Electron ${VER} runtime..."
-ELECTRON_ZIP="$WORK/electron.zip"
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL -o "$ELECTRON_ZIP" \
-    "https://github.com/electron/electron/releases/download/v${VER}/electron-v${VER}-linux-x64.zip"
-else
-  wget -q -O "$ELECTRON_ZIP" \
-    "https://github.com/electron/electron/releases/download/v${VER}/electron-v${VER}-linux-x64.zip"
-fi
-ELECTRON_DIR="$WORK/electron"
-mkdir -p "$ELECTRON_DIR"
-if command -v unzip >/dev/null 2>&1; then
-  unzip -q "$ELECTRON_ZIP" -d "$ELECTRON_DIR"
-else
-  python3 - "$ELECTRON_ZIP" "$ELECTRON_DIR" <<'PY'
-import sys, zipfile
-zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])
-PY
+  choose_installer
 fi
 
-# --- extract app.asar and apply the patches -------------------------------
-APP_STAGE="$WORK/app-stage"
-cp -a "$PAYLOAD/resources" "$APP_STAGE"
-APP_ASAR="$APP_STAGE/app.asar"
-[ -f "$APP_ASAR" ] || die "payload has no app.asar"
-APP_DIR="$WORK/app"
-mkdir -p "$APP_DIR"
-echo "==> Extracting app.asar"
-"${ASAR[@]}" extract "$APP_ASAR" "$APP_DIR"
+check_running() {
+  if [[ -x "$RUNTIME/electron" ]]; then
+    for process in /proc/[0-9]*/exe; do
+      if [[ "$process" -ef "$RUNTIME/electron" ]]; then
+        die "Save your drawings, quit Moko, then run setup again."
+      fi
+    done
+  fi
+}
+check_running
+[[ ! -e "$LOCAL_BIN/moko" || -L "$LOCAL_BIN/moko" ]] ||
+  die "$LOCAL_BIN/moko already exists. Move it out of the way first."
 
-# The float16 canvas upload shim, prepended to the affected bundles.
-SHIM_FILE="$WORK/shim.js"
-cat > "$SHIM_FILE" <<'SHIM_EOF'
-/* Moko Linux float16-canvas upload shim (renderer side).
- *
- * Chromium on Linux cannot copy a float16 2D canvas into a WebGPU texture
- * ("Failed to copy content from external image"). Copying through an 8-bit
- * scratch canvas is done on the GPU and works, so 8-bit destinations take
- * that path. rgba16float destinations keep the exact float16 conversion.
- */
-(() => {
-  if (globalThis.__mokoF16ShimInstalled) return;
-  globalThis.__mokoF16ShimInstalled = true;
-
-
-
-  const isF16Canvas = (s) => {
-    if (!s || !s.getContext) return null;
-    const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && s instanceof HTMLCanvasElement) ||
-      (typeof OffscreenCanvas !== 'undefined' && s instanceof OffscreenCanvas);
-    if (!isCanvas) return null;
-    try {
-      const ctx = s.getContext('2d');
-      if (!ctx || !ctx.getContextAttributes) return null;
-      const attrs = ctx.getContextAttributes();
-      return attrs && attrs.colorType === 'float16' ? {ctx, attrs} : null;
-    } catch { return null; }
-  };
-
-  const sizeOf = (size) => {
-    if (!size) return null;
-    if (Array.isArray(size)) return {w: size[0], h: size[1], d: size[2] ?? 1};
-    return {w: size.width, h: size.height, d: size.depthOrArrayLayers ?? 1};
-  };
-
-  // Reusable 8-bit canvases for the GPU-side conversion, one per size.
-  const scratch = new Map();
-  const scratchFor = (w, h) => {
-    const key = w + 'x' + h;
-    let entry = scratch.get(key);
-    if (entry) return entry;
-    const canvas = typeof document !== 'undefined'
-      ? document.createElement('canvas')
-      : new OffscreenCanvas(w, h);
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    const ctx = canvas.getContext('2d', {alpha: true, colorSpace: 'srgb'});
-    entry = {canvas, ctx};
-    if (scratch.size > 8) {
-      const first = scratch.keys().next().value;
-      scratch.delete(first);
+# Build beside the final runtime so replacing it only requires renames.
+mkdir -p "$TARGET/opt/moko" || die "Cannot write to $TARGET. Check the folder permissions."
+if has flock; then
+  exec 9<"$TARGET/opt/moko"
+  flock -n 9 || die "Another Moko setup is already running. Wait for it to finish."
+fi
+WORK="$(mktemp -d "$TARGET/opt/moko/.setup-XXXXXXXX")"
+cleanup() {
+  local status=$?
+  if (( status != 0 )) && [[ -d "$WORK/previous" ]]; then
+    if [[ -e "$RUNTIME" ]]; then
+      mv -T "$RUNTIME" "$WORK/failed" || {
+        echo "Previous installation saved in $WORK/previous" >&2
+        return
+      }
+    fi
+    mv -T "$WORK/previous" "$RUNTIME" || {
+      echo "Previous installation saved in $WORK/previous" >&2
+      return
     }
-    scratch.set(key, entry);
-    return entry;
-  };
+  fi
+  rm -rf -- "$WORK"
+}
+trap cleanup EXIT
+PAYLOAD="$WORK/payload"
+APP_DIR="$WORK/app"
+ELECTRON_DIR="$WORK/electron"
 
-  const install = () => {
-    if (typeof GPUQueue === 'undefined' || !GPUQueue.prototype) return false;
-    const proto = GPUQueue.prototype;
-    const orig = proto.copyExternalImageToTexture;
-    if (!orig) return false;
-    if (orig.__mokoF16Shim) return true;
+echo "[1/4] Opening ${EXE##*/}…"
+"$ZIP" x "$EXE" -y -o"$PAYLOAD" > /dev/null 2>&1 ||
+  die "Cannot open this file. Download the Moko Windows x64 installer again."
+NESTED="$(find "$PAYLOAD" -type f -name 'app-*.7z' -print -quit)"
+[[ -n "$NESTED" ]] || die "This .exe does not contain a Moko app. Choose the Windows x64 setup file."
+"$ZIP" x "$NESTED" -y -o"$PAYLOAD" >/dev/null ||
+  die "The installer could not be unpacked. Check free space and download it again."
+[[ -f "$PAYLOAD/version" && -f "$PAYLOAD/resources/app.asar" ]] ||
+  die "This installer format is unsupported. Check the supported version in the README."
+VER="$(tr -d '[:space:]' < "$PAYLOAD/version")"
+[[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] ||
+  die "Cannot identify the Electron version in this installer."
 
-    const shim = function (copy, dest, size) {
-      let info;
-      try { info = isF16Canvas(copy && copy.source); } catch { info = null; }
-      if (!info || !dest || !dest.texture) return orig.apply(this, arguments);
-      const format = dest.texture.format;
-      const is8 = format === 'rgba8unorm' || format === 'rgba8unorm-srgb' ||
-        format === 'bgra8unorm' || format === 'bgra8unorm-srgb';
-      const is16 = format === 'rgba16float';
-      if (!is8 && !is16) return orig.apply(this, arguments);
-
-      const dim = sizeOf(size);
-      if (!dim || !dim.w || !dim.h || dim.d !== 1) return orig.apply(this, arguments);
-
-      const srcColor = (info.attrs.colorSpace || 'srgb');
-      const dstColor = (dest.colorSpace || 'srgb');
-      if (srcColor !== dstColor) return orig.apply(this, arguments);
-      if (dest.premultipliedAlpha === false) return orig.apply(this, arguments);
-
-      const origin = copy.origin || {x: 0, y: 0};
-
-      if (is8) {
-        // GPU-side path: draw the float16 canvas into an 8-bit canvas, then let
-        // Chromium perform its normal (working) 8-bit external-image copy.
-        try {
-          const {canvas, ctx} = scratchFor(dim.w, dim.h);
-          ctx.clearRect(0, 0, dim.w, dim.h);
-          ctx.drawImage(copy.source, origin.x, origin.y, dim.w, dim.h, 0, 0, dim.w, dim.h);
-          return orig.call(this, {
-            source: canvas,
-            origin: {x: 0, y: 0},
-            flipY: copy.flipY === true,
-          }, dest, [dim.w, dim.h, 1]);
-        } catch (e) {
-          try { console.warn('[moko-f16-shim] 8-bit fast path failed:', e && e.message || e); } catch {}
-          return orig.apply(this, arguments);
-        }
-      }
-
-      // rgba16float: exact CPU conversion (float16 canvas copies are broken).
-      try {
-        const image = info.ctx.getImageData(origin.x, origin.y, dim.w, dim.h, {pixelFormat: 'rgba-float16'});
-        const src = image.data;
-        const premul = dest.premultipliedAlpha === true;
-        const flipY = copy.flipY === true;
-        let out = src;
-        if (premul) {
-          for (let i = 0; i < out.length; i += 4) {
-            const a = out[i + 3];
-            if (a !== 1) { out[i] *= a; out[i + 1] *= a; out[i + 2] *= a; }
-          }
-        }
-        if (flipY) {
-          const flipped = new Float16Array(out.length);
-          const row = dim.w * 4;
-          for (let y = 0; y < dim.h; y++) {
-            flipped.set(out.subarray((dim.h - 1 - y) * row, (dim.h - y) * row), y * row);
-          }
-          out = flipped;
-        }
-        const dstOrigin = dest.origin || {x: 0, y: 0, z: 0};
-        this.writeTexture(
-          {texture: dest.texture, mipLevel: dest.mipLevel || 0, origin: dstOrigin, aspect: dest.aspect || 'all'},
-          out,
-          {bytesPerRow: dim.w * 8, rowsPerImage: dim.h},
-          [dim.w, dim.h, 1]
-        );
-        return;
-      } catch (e) {
-        try { console.warn('[moko-f16-shim] fallback:', e && e.message || e); } catch {}
-        return orig.apply(this, arguments);
-      }
-    };
-    shim.__mokoF16Shim = true;
-    proto.copyExternalImageToTexture = shim;
-    return true;
-  };
-
-  if (!install()) {
-    const timer = setInterval(() => { if (install()) clearInterval(timer); }, 5);
-    setTimeout(() => clearInterval(timer), 20000);
-  }
-})();
-SHIM_EOF
+echo "[2/4] Applying Linux drawing and tablet fixes…"
+"${ASAR[@]}" extract "$PAYLOAD/resources/app.asar" "$APP_DIR" ||
+  die "Cannot unpack Moko. Check that npm can reach the internet and that you have free space."
 
 # The build hashes change between releases. Require one bundle for each role
 # and a unique input loop match before replacing the installed runtime.
-python3 - "$APP_DIR/dist/assets" "$SHIM_FILE" "$SCRIPT_DIR/patches/pen-pressure.js" <<'PY'
+python3 - "$APP_DIR/dist/assets" "$SCRIPT_DIR/patches/float16.js" "$SCRIPT_DIR/patches/pen-pressure.js" <<'PY'
 from pathlib import Path
 import sys
 
@@ -328,53 +263,51 @@ for name in ('main', 'mokoNative.worker', 'psdExport.worker'):
     bundle.write_bytes(shim + source)
 PY
 
-echo "==> Packing patched app.asar"
-PATCHED_ASAR="$WORK/app-patched.asar"
-"${ASAR[@]}" pack "$APP_DIR" "$PATCHED_ASAR"
+mv "$PAYLOAD/resources/app.asar" "$PAYLOAD/resources/app-original.asar"
+"${ASAR[@]}" pack "$APP_DIR" "$PAYLOAD/resources/app.asar" ||
+  die "Cannot save the patched app. Check free disk space and try again."
 
-# --- assemble the runtime layout -------------------------------------------
-echo "==> Assembling runtime in $TARGET"
-ELECTRON_TARGET="$TARGET/opt/moko/electron"
-rm -rf "$ELECTRON_TARGET"
-mkdir -p "$ELECTRON_TARGET"
-cp -a "$ELECTRON_DIR/." "$ELECTRON_TARGET/"
-# The Linux Electron runtime ships a few executables; make sure they stay
-# runnable (unzip/python may not preserve the modes from the zip).
-chmod +x "$ELECTRON_TARGET/electron" \
-  "$ELECTRON_TARGET/chrome_crashpad_handler" "$ELECTRON_TARGET/chrome-sandbox" \
-  "$ELECTRON_TARGET/libEGL.so" "$ELECTRON_TARGET/libffmpeg.so" \
-  "$ELECTRON_TARGET/libGLESv2.so" "$ELECTRON_TARGET/libvk_swiftshader.so" \
-  "$ELECTRON_TARGET/libvulkan.so.1" 2>/dev/null || true
-
-mkdir -p "$TARGET/opt/moko/electron/resources"
-cp -a "$PAYLOAD/resources/." "$TARGET/opt/moko/electron/resources/"
-cp "$PATCHED_ASAR" "$TARGET/opt/moko/electron/resources/app.asar"
-cp "$PAYLOAD/resources/app.asar" "$TARGET/opt/moko/electron/resources/app-original.asar"
-
-# Launcher, desktop entry and icon (from the repository this script lives in).
-copy_file() {
-  local src="$1" dst="$2"
-  [ -f "$src" ] || die "missing $src"
-  if [ "$src" != "$dst" ]; then
-    cp -f "$src" "$dst"
+echo "[3/4] Downloading and verifying Electron $VER…"
+download() {
+  local url="https://github.com/electron/electron/releases/download/v$VER/$1"
+  if has curl; then
+    curl -fSL --progress-bar --retry 2 -o "$WORK/$1" "$url"
+  else
+    wget -nv -O "$WORK/$1" "$url"
   fi
 }
-mkdir -p "$TARGET/bin" "$TARGET/share/applications" "$TARGET/share/icons/hicolor/256x256/apps"
-copy_file "$SCRIPT_DIR/bin/moko" "$TARGET/bin/moko"
-chmod +x "$TARGET/bin/moko"
-copy_file "$SCRIPT_DIR/share/applications/moko.desktop" "$TARGET/share/applications/moko.desktop"
-copy_file "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" \
-  "$TARGET/share/icons/hicolor/256x256/apps/moko.png"
 
-# Install user-local integration (launcher on PATH + desktop entry/icon).
-LOCAL_BIN="$HOME/.local/bin"
-LOCAL_APPS="$HOME/.local/share/applications"
-LOCAL_ICONS="$HOME/.local/share/icons/hicolor/256x256/apps"
-mkdir -p "$LOCAL_BIN" "$LOCAL_APPS" "$LOCAL_ICONS"
-ln -sfn "$TARGET/bin/moko" "$LOCAL_BIN/moko"
+ARCHIVE="electron-v$VER-linux-x64.zip"
+download "$ARCHIVE" && download SHASUMS256.txt ||
+  die "Could not download Electron $VER from GitHub. Check your connection and try again."
+(
+  cd "$WORK"
+  grep -F " *$ARCHIVE" SHASUMS256.txt | sha256sum --check --status
+) || die "Electron failed its checksum check. Run setup again to download a fresh copy."
+
+"$ZIP" x "$WORK/$ARCHIVE" -y -o"$ELECTRON_DIR" >/dev/null ||
+  die "Cannot unpack Electron. Check free disk space and try again."
+chmod +x "$ELECTRON_DIR"/{electron,chrome_crashpad_handler,chrome-sandbox}
+mv "$PAYLOAD/resources/"* "$ELECTRON_DIR/resources/"
+
+echo "[4/4] Installing Moko and adding it to your applications…"
+check_running
+mkdir -p "$LOCAL_BIN" "$LOCAL_APPS" "$LOCAL_ICONS" "$TARGET/bin" ||
+  die "Cannot create your application shortcuts. Check the permissions in ~/.local."
+if [[ -e "$RUNTIME" ]]; then
+  mv -T "$RUNTIME" "$WORK/previous"
+fi
+mv -T "$ELECTRON_DIR" "$RUNTIME"
+
+if [[ "$SCRIPT_DIR" != "$TARGET" ]]; then
+  install -m 755 "$SCRIPT_DIR/bin/moko" "$TARGET/bin/moko"
+else
+  chmod +x "$TARGET/bin/moko"
+fi
+
 # Desktop sessions may not have ~/.local/bin on PATH. Resolve both Exec lines
 # at install time, leaving the repository's portable desktop entry intact.
-python3 - "$TARGET/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop" "$LOCAL_BIN/moko" <<'PY'
+python3 - "$SCRIPT_DIR/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop" "$LOCAL_BIN/moko" <<'PY'
 from pathlib import Path
 import sys
 
@@ -385,10 +318,12 @@ quoted = quoted.replace('\\', '\\\\').replace('%', '%%')
 entry = Path(template).read_text(encoding='utf-8')
 Path(desktop).write_text(entry.replace('Exec=moko', f'Exec="{quoted}"'), encoding='utf-8')
 PY
-cp -f "$TARGET/share/icons/hicolor/256x256/apps/moko.png" "$LOCAL_ICONS/moko.png"
+install -m 644 "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" "$LOCAL_ICONS/moko.png"
+ln -sfn "$TARGET/bin/moko" "$LOCAL_BIN/moko"
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$LOCAL_APPS" >/dev/null 2>&1 || true
 fi
 
-echo "==> Installed launcher: $LOCAL_BIN/moko -> $TARGET/bin/moko"
-echo "==> Done: runtime assembled in $TARGET"
+echo
+echo "Moko is installed. Open your applications menu and search for Moko."
+echo "You can also run \"$LOCAL_BIN/moko\" in a terminal."
