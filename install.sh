@@ -322,4 +322,17 @@ copy_file "$SCRIPT_DIR/share/applications/moko.desktop" "$TARGET/share/applicati
 copy_file "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" \
   "$TARGET/share/icons/hicolor/256x256/apps/moko.png"
 
+# Install user-local integration (launcher on PATH + desktop entry/icon).
+LOCAL_BIN="$HOME/.local/bin"
+LOCAL_APPS="$HOME/.local/share/applications"
+LOCAL_ICONS="$HOME/.local/share/icons/hicolor/256x256/apps"
+mkdir -p "$LOCAL_BIN" "$LOCAL_APPS" "$LOCAL_ICONS"
+ln -sfn "$TARGET/bin/moko" "$LOCAL_BIN/moko"
+cp -f "$TARGET/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop"
+cp -f "$TARGET/share/icons/hicolor/256x256/apps/moko.png" "$LOCAL_ICONS/moko.png"
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$LOCAL_APPS" >/dev/null 2>&1 || true
+fi
+
+echo "==> Installed launcher: $LOCAL_BIN/moko -> $TARGET/bin/moko"
 echo "==> Done: runtime assembled in $TARGET"

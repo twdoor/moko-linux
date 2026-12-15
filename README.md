@@ -42,7 +42,8 @@ available, otherwise a stdin prompt), then:
 3. extracts `app.asar`, prepends the float16 canvas upload shim to the
    affected bundles, applies the input-drain patch, and repacks it,
 4. reassembles the layout above (the launcher, desktop entry and icon are
-   copied from this repository's `bin/` and `share/`).
+   copied from this repository's `bin/` and `share/`), then installs
+   user-local integration (`~/.local/bin/moko` symlink, desktop entry, icon).
 
 Requirements: `bash`, `7z`, `curl` (or `wget`), `python3`, and either
 `asar` (npm package) or `npx` (used for `asar extract`/`asar pack`).
