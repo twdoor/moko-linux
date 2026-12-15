@@ -1,6 +1,6 @@
 # Moko Linux installer
 
-> **Unofficial port.** I am not affiliated with Moko. This is a temporary solution while we wait for the official Linux release.
+> **Unofficial port.** I am not affiliated with Moko. This is a temporary solution while we wait for the official Linux release. I am just a fan. Please use at your own risk.
 
 This repo builds a runnable Linux install of **Moko** from the official
 Windows installer. It does **not** ship Moko or Electron.
