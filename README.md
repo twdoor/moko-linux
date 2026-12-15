@@ -34,8 +34,9 @@ moko-linux/
 ## Rebuilding from the Windows installer
 
 Run `./install.sh` from this directory (or pass the installer path as an
-argument). It asks for the .exe path interactively (zenity dialog if
-available, otherwise a stdin prompt), then:
+argument). If launched from a file browser, it opens a terminal window
+automatically. It then prompts for the .exe path in the terminal (you can
+drag and drop the installer onto the terminal), and:
 
 1. extracts the payload embedded in the NSIS/7z installer,
 2. downloads the official Linux Electron runtime (same version as the payload),
