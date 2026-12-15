@@ -26,17 +26,65 @@ TARGET="${TARGET:-$SCRIPT_DIR}"
 
 die() { echo "install.sh: error: $*" >&2; exit 1; }
 
+# If launched from a file browser (no TTY), re-open in a terminal so the user
+# can see output and drag-and-drop the installer path.
+if [ ! -t 0 ] && [ "${MOKO_INSTALL_IN_TERMINAL:-0}" != "1" ]; then
+  script="$(readlink -f "${BASH_SOURCE[0]}")"
+  term_cmd=()
+  for t in xdg-terminal-exec ptyxis kgx gnome-terminal konsole xfce4-terminal footclient foot alacritty kitty xterm; do
+    if command -v "$t" >/dev/null 2>&1; then
+      case "$t" in
+        xdg-terminal-exec) term_cmd=("$t" --title="Moko Installer" -- bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
+        gnome-terminal)    term_cmd=("$t" --wait -- bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
+        kgx|ptyxis)        term_cmd=("$t" -- bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
+        konsole)           term_cmd=("$t" --noclose -e bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."' _ "$script" "$@") ;;
+        xfce4-terminal)    term_cmd=("$t" --hold -e "bash -c 'MOKO_INSTALL_IN_TERMINAL=1 \"$1\" \"\$@\"; ec=\$?; echo; read -r -p \"Press Enter to close...\"; exit \$ec' _ \"$script\" \"$@\"") ;;
+        xterm)             term_cmd=("$t" -hold -e bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."' _ "$script" "$@") ;;
+        *)                 term_cmd=("$t" -e bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
+      esac
+      break
+    fi
+  done
+  if [ ${#term_cmd[@]} -eq 0 ]; then
+    die "no terminal emulator found (run this script from a terminal)"
+  fi
+  exec "${term_cmd[@]}"
+fi
+
 # --- locate the installer (interactive) -------------------------------------
+clean_path() {
+  local p="$1"
+  # trim leading/trailing whitespace
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  # strip surrounding quotes (from drag-and-drop / manual quoting)
+  if [[ "$p" == \"*\" ]]; then p="${p#\"}"; p="${p%\"}"; fi
+  if [[ "$p" == \'*\' ]]; then p="${p#\'}"; p="${p%\'}"; fi
+  # if path exists as-is, keep it; otherwise try unescaping drag-and-drop escapes
+  if [ ! -e "$p" ] && [[ "$p" == *\\* ]]; then
+    local unescaped
+    unescaped="$(printf '%b' "$p" 2>/dev/null || true)"
+    if [ -n "$unescaped" ] && [ -e "$unescaped" ]; then
+      p="$unescaped"
+    else
+      # common drag-and-drop form: backslash-escaped spaces/special chars
+      local u="$p"
+      u="${u//\\ / }"; u="${u//\\(/(}"; u="${u//\\)/)}"; u="${u//\\&/&}"; u="${u//\\'/\'}"
+      if [ -e "$u" ]; then p="$u"; fi
+    fi
+  fi
+  printf '%s' "$p"
+}
+
 if [ "$#" -ge 1 ]; then
   EXE="$1"
 else
-  if command -v zenity >/dev/null 2>&1; then
-    EXE="$(zenity --entry --title "Moko for Linux" --text "Path to the Moko Windows installer (.exe)")"
-  else
-    read -r -p "Path to the Moko Windows installer (.exe): " EXE
-  fi
+  echo "Drag and drop the Moko Windows installer (.exe) here, then press Enter."
+  echo "(Or type/paste the path manually.)"
+  read -r -p "> " EXE
 fi
-[ -n "${EXE:-}" ] || die "no installer path given"
+EXE="$(clean_path "${EXE:-}")"
+[ -n "$EXE" ] || die "no installer path given"
 [ -f "$EXE" ] || die "not a file: $EXE"
 case "$EXE" in
   *.exe) ;;
