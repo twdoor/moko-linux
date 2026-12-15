@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Moko (Windows build) on the official Linux Electron runtime.
-# The bundled app.asar is the original release payload; the only local change
-# is a renderer-side compatibility shim for Chromium's broken float16 canvas
-# upload on Linux (applied inside the asar, app-original.asar kept beside it).
+# install.sh patches canvas uploads and stroke input in app.asar.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -17,9 +15,19 @@ if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
 fi
 
 args=(
-  --no-sandbox
   --password-store=gnome-libsecret
   "--ozone-platform=$platform"
 )
+
+# On NVIDIA, Wayland can show a stale splash screen if Chromium also uses
+# Vulkan for compositing. Select Vulkan only for ANGLE there. X11 needs
+# Chromium's Vulkan integration to expose the WebGPU adapter.
+if [[ -d /sys/module/nvidia ]]; then
+  if [[ "$platform" == wayland ]]; then
+    args+=(--use-angle=vulkan)
+  else
+    args+=(--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE)
+  fi
+fi
 
 exec "$ROOT/electron" "${args[@]}" "$@"

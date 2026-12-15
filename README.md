@@ -14,10 +14,9 @@ install you can launch on Linux.
 
 When you run `./install.sh` (or pass the `.exe` path as an argument):
 
-- If launched from a file browser (no terminal), it reopens itself in a
-  terminal window.
-- Prompts for the Windows installer path in the terminal (you can drag and drop
-  the `.exe` into the terminal).
+- With no arguments, prompts for the Windows installer path. If launched from
+  a file browser, it opens a terminal where you can drop the `.exe`.
+- With an explicit `.exe` path, runs without prompting or opening a terminal.
 - Extracts the NSIS payload from the Windows installer and reads its Electron
   version.
 - Downloads the matching official Linux Electron runtime (`linux-x64`) from the
@@ -27,10 +26,16 @@ When you run `./install.sh` (or pass the `.exe` path as an argument):
 - Assembles the runtime under `opt/moko/electron/` in this directory.
 - Installs user-local integration:
   - `~/.local/bin/moko` (symlink to `bin/moko`)
-  - `~/.local/share/applications/moko.desktop` (app launcher entry)
+  - `~/.local/share/applications/moko.desktop` (generated from the repository
+    entry with the absolute launcher path for both Open and New Window)
   - `~/.local/share/icons/hicolor/256x256/apps/moko.png`
 
 ## Linux patches applied to `app.asar`
+
+Tested with Moko 1.0.0 and Electron 43.8.7 on Linux x64. The installer finds
+the renderer and worker bundles by name, so their build hashes can change.
+If a bundle is missing or ambiguous, or the input patch no longer matches
+exactly once, installation stops before replacing the existing runtime.
 
 1. **Float16 canvas upload shim** (prepended to the renderer/worker bundles):
    - Chromium on Linux cannot `copyExternalImageToTexture` from a float16 2D
@@ -69,8 +74,15 @@ moko file.psd        # open a document
 You can also launch Moko from your desktop app launcher (the installed
 `moko.desktop` entry).
 
-The launcher auto-selects `--ozone-platform=wayland` when `WAYLAND_DISPLAY` is
-set, otherwise `x11`.
+The launcher selects Wayland when `WAYLAND_DISPLAY` is set and X11 otherwise.
+With the NVIDIA kernel module loaded, the Wayland launcher selects Vulkan
+for ANGLE only. Forcing Vulkan compositing on Wayland can leave the splash
+screen visible after startup. On X11 the launcher also enables Chromium's
+Vulkan integration for WebGPU.
+
+The launcher leaves Electron's sandbox settings at their defaults. On Fedora
+45 with an NVIDIA GTX 1650, the renderer ran with a seccomp filter on both
+Wayland and Xwayland. The GPU process ran without a seccomp filter.
 
 ## Layout created by the installer
 

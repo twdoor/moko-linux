@@ -4,8 +4,7 @@
 # Usage:
 #   ./install.sh [path/to/Moko-1.0.0-windows-x64-setup.exe]
 #
-# With no argument the installer path is requested interactively
-# (zenity dialog if available, otherwise a stdin prompt).
+# With no argument, prompt in a terminal for the installer path.
 #
 # What it does:
 #   1. extracts the payload embedded in the NSIS/7z installer
@@ -21,34 +20,34 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET="${TARGET:-$SCRIPT_DIR}"
+SCRIPT="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname "$SCRIPT")"
+TARGET="$(readlink -m "${TARGET:-$SCRIPT_DIR}")"
 
 die() { echo "install.sh: error: $*" >&2; exit 1; }
 
-# If launched from a file browser (no TTY), re-open in a terminal so the user
-# can see output and drag-and-drop the installer path.
-if [ ! -t 0 ] && [ "${MOKO_INSTALL_IN_TERMINAL:-0}" != "1" ]; then
-  script="$(readlink -f "${BASH_SOURCE[0]}")"
-  term_cmd=()
+# Only the interactive prompt needs a terminal. An explicit .exe also works
+# when invoked from a script with no TTY.
+if [ "$#" -eq 0 ] && [ ! -t 0 ] && [ "${MOKO_INSTALL_IN_TERMINAL:-0}" != "1" ]; then
   for t in xdg-terminal-exec ptyxis kgx gnome-terminal konsole xfce4-terminal footclient foot alacritty kitty xterm; do
-    if command -v "$t" >/dev/null 2>&1; then
-      case "$t" in
-        xdg-terminal-exec) term_cmd=("$t" --title="Moko Installer" -- bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
-        gnome-terminal)    term_cmd=("$t" --wait -- bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
-        kgx|ptyxis)        term_cmd=("$t" -- bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
-        konsole)           term_cmd=("$t" --noclose -e bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."' _ "$script" "$@") ;;
-        xfce4-terminal)    term_cmd=("$t" --hold -e "bash -c 'MOKO_INSTALL_IN_TERMINAL=1 \"$1\" \"\$@\"; ec=\$?; echo; read -r -p \"Press Enter to close...\"; exit \$ec' _ \"$script\" \"$@\"") ;;
-        xterm)             term_cmd=("$t" -hold -e bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."' _ "$script" "$@") ;;
-        *)                 term_cmd=("$t" -e bash -c 'MOKO_INSTALL_IN_TERMINAL=1 "$1" "$@"; ec=$?; echo; read -r -p "Press Enter to close..."; exit $ec' _ "$script" "$@") ;;
-      esac
-      break
-    fi
+    command -v "$t" >/dev/null 2>&1 || continue
+    case "$t" in
+      xdg-terminal-exec) term_args=(--title="Moko Installer" --) ;;
+      gnome-terminal)    term_args=(--wait --) ;;
+      kgx|ptyxis)        term_args=(--) ;;
+      xfce4-terminal)    term_args=(--execute) ;;
+      footclient|foot|kitty) term_args=() ;;
+      *)                 term_args=(-e) ;;
+    esac
+    exec "$t" "${term_args[@]}" bash -c '
+      MOKO_INSTALL_IN_TERMINAL=1 bash "$1"
+      status=$?
+      echo
+      read -r -p "Press Enter to close..."
+      exit "$status"
+    ' _ "$SCRIPT"
   done
-  if [ ${#term_cmd[@]} -eq 0 ]; then
-    die "no terminal emulator found (run this script from a terminal)"
-  fi
-  exec "${term_cmd[@]}"
+  die "no terminal emulator found (run this script from a terminal)"
 fi
 
 # --- locate the installer (interactive) -------------------------------------
@@ -301,36 +300,31 @@ cat > "$SHIM_FILE" <<'SHIM_EOF'
 })();
 SHIM_EOF
 
-BUNDLES=(
-  "dist/assets/main-DEomuJlb.js"
-  "dist/assets/mokoNative.worker-CK0mxWsd.js"
-  "dist/assets/psdExport.worker-Bm7j-GPL.js"
-)
-for rel in "${BUNDLES[@]}"; do
-  f="$APP_DIR/$rel"
-  [ -f "$f" ] || die "expected bundle not found in app.asar: $rel"
-  { cat "$SHIM_FILE"; printf '\n'; cat "$f"; } > "$f.new" && mv "$f.new" "$f"
-done
-
-# Input-drain loop patch: when the paint queue is backed up, the input loop
-# used to `break`, dropping queued pointer events (cut-off lines).
-# Change that `break` to `continue` so input is no longer discarded.
-python3 - "$APP_DIR/dist/assets/main-DEomuJlb.js" <<'PY'
+# The build hashes change between releases. Require one bundle for each role
+# and a unique input loop match before replacing the installed runtime.
+python3 - "$APP_DIR/dist/assets" "$SHIM_FILE" <<'PY'
+from pathlib import Path
 import sys
-p = sys.argv[1]
-s = open(p, encoding='utf-8').read()
-old = 'this.tCapTicks++;break'
-new = 'this.tCapTicks++;continue'
-if s.count(old) != 1:
-    raise SystemExit('input-drain pattern not found exactly once in %s' % p)
-open(p, 'w', encoding='utf-8').write(s.replace(old, new))
-PY
 
-for rel in "${BUNDLES[@]}"; do
-  grep -q 'mokoF16ShimInstalled' "$APP_DIR/$rel" || die "float16 shim missing from $rel"
-done
-grep -q 'tCapTicks++;continue' "$APP_DIR/dist/assets/main-DEomuJlb.js" \
-  || die "input-drain patch missing from dist/assets/main-DEomuJlb.js"
+assets = Path(sys.argv[1])
+shim = Path(sys.argv[2]).read_bytes() + b'\n'
+for name in ('main', 'mokoNative.worker', 'psdExport.worker'):
+    pattern = f'{name}-*.js'
+    matches = [p for p in assets.glob(pattern) if p.is_file()]
+    if len(matches) != 1:
+        raise SystemExit(f'Expected one dist/assets/{pattern}, found {len(matches)}. '
+                         'This Moko build may be unsupported.')
+    bundle = matches[0]
+    source = bundle.read_bytes()
+    if name == 'main':
+        # Drain queued input when the paint queue is backed up.
+        old = b'this.tCapTicks++;break'
+        if source.count(old) != 1:
+            raise SystemExit(f'Expected exactly one input-drain pattern in {bundle.name}. '
+                             'This Moko build may be unsupported.')
+        source = source.replace(old, b'this.tCapTicks++;continue')
+    bundle.write_bytes(shim + source)
+PY
 
 echo "==> Packing patched app.asar"
 PATCHED_ASAR="$WORK/app-patched.asar"
@@ -376,7 +370,19 @@ LOCAL_APPS="$HOME/.local/share/applications"
 LOCAL_ICONS="$HOME/.local/share/icons/hicolor/256x256/apps"
 mkdir -p "$LOCAL_BIN" "$LOCAL_APPS" "$LOCAL_ICONS"
 ln -sfn "$TARGET/bin/moko" "$LOCAL_BIN/moko"
-cp -f "$TARGET/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop"
+# Desktop sessions may not have ~/.local/bin on PATH. Resolve both Exec lines
+# at install time, leaving the repository's portable desktop entry intact.
+python3 - "$TARGET/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop" "$LOCAL_BIN/moko" <<'PY'
+from pathlib import Path
+import sys
+
+template, desktop, launcher = sys.argv[1:]
+# Exec quoting is parsed after desktop string escapes.
+quoted = ''.join('\\' + c if c in '\\`"$' else c for c in launcher)
+quoted = quoted.replace('\\', '\\\\').replace('%', '%%')
+entry = Path(template).read_text(encoding='utf-8')
+Path(desktop).write_text(entry.replace('Exec=moko', f'Exec="{quoted}"'), encoding='utf-8')
+PY
 cp -f "$TARGET/share/icons/hicolor/256x256/apps/moko.png" "$LOCAL_ICONS/moko.png"
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$LOCAL_APPS" >/dev/null 2>&1 || true
