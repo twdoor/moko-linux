@@ -6,7 +6,7 @@ Run [Moko](https://moko.art/) on a 64-bit Intel or AMD Linux PC (x86_64).
 
 ## Install
 
-1. **Download the Windows x64 installer** from [Moko](https://moko.art/) and leave the `.exe` in your Downloads folder. You don’t need to run it. If you’re new to the beta, request an invitation on Moko’s site.
+1. **Download the Windows x64 installer** from [Moko](https://moko.art/) and leave the `.exe` in your Downloads folder. You don’t need to run it.
 2. **Open a terminal**, paste this command and press Enter. Run it as your usual user, without `sudo`.
 
    ```bash
