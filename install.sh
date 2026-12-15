@@ -302,7 +302,7 @@ SHIM_EOF
 
 # The build hashes change between releases. Require one bundle for each role
 # and a unique input loop match before replacing the installed runtime.
-python3 - "$APP_DIR/dist/assets" "$SHIM_FILE" <<'PY'
+python3 - "$APP_DIR/dist/assets" "$SHIM_FILE" "$SCRIPT_DIR/patches/pen-pressure.js" <<'PY'
 from pathlib import Path
 import sys
 
@@ -323,6 +323,8 @@ for name in ('main', 'mokoNative.worker', 'psdExport.worker'):
             raise SystemExit(f'Expected exactly one input-drain pattern in {bundle.name}. '
                              'This Moko build may be unsupported.')
         source = source.replace(old, b'this.tCapTicks++;continue')
+        # Install the capture listeners before Moko registers its input handlers.
+        source = Path(sys.argv[3]).read_bytes() + b'\n' + source
     bundle.write_bytes(shim + source)
 PY
 

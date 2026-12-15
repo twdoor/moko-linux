@@ -51,6 +51,14 @@ exactly once, installation stops before replacing the existing runtime.
      dropping queued pointer events (cut-off strokes).
    - Changed that `break` to `continue` so queued input is drained instead.
 
+3. **Pen pressure continuity** (main renderer bundle):
+   - On Wayland, Electron can report zero pressure when the pen moves at
+     constant pressure, including at full pressure. This can stop a brush
+     depositing color mid-stroke.
+   - The patch carries forward the last positive pressure for each pen while
+     its tip or eraser is down. Lifting the pen, cancelling the stroke, or
+     switching away from the window clears the saved pressure.
+
 ## Requirements
 
 `bash`, `7z`, `curl` (or `wget`), `python3`, and either `asar` (npm package)
