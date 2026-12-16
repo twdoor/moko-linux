@@ -50,7 +50,8 @@ echo "Moko for Linux · unofficial installer"
 (( EUID != 0 )) || die "Run this as your desktop user, without sudo."
 [[ $(uname -sm) == 'Linux x86_64' ]] || die "This installer needs a 64-bit Intel or AMD Linux PC."
 
-for file in bin/moko bin/password-store.sh share/applications/moko.desktop share/icons/hicolor/256x256/apps/moko.png \
+for file in install-thumbnails.py bin/moko bin/password-store.sh share/applications/moko.desktop share/icons/hicolor/256x256/apps/moko.png \
+            share/mime/packages/moko.xml share/thumbnailers/moko.py patches/desktop.cjs \
             patches/float16.js patches/pen-pressure.js; do
   [[ -f "$SCRIPT_DIR/$file" ]] ||
     die "Missing $file. Download and extract the whole project, or use the curl command in the README."
@@ -178,13 +179,15 @@ else
 fi
 
 check_running() {
-  if [[ -x "$RUNTIME/electron" ]]; then
+  local binary process
+  for binary in "$RUNTIME/moko" "$RUNTIME/electron"; do
+    [[ -x "$binary" ]] || continue
     for process in /proc/[0-9]*/exe; do
-      if [[ "$process" -ef "$RUNTIME/electron" ]]; then
+      if [[ "$process" -ef "$binary" ]]; then
         die "Save your drawings, quit Moko, then run setup again."
       fi
     done
-  fi
+  done
 }
 check_running
 [[ ! -e "$LOCAL_BIN/moko" || -L "$LOCAL_BIN/moko" ]] ||
@@ -263,6 +266,11 @@ for name in ('main', 'mokoNative.worker', 'psdExport.worker'):
     bundle.write_bytes(shim + source)
 PY
 
+# Append after the main module has configured its identity and before app.ready.
+[[ -f "$APP_DIR/app/launch.cjs" ]] || die "Cannot find the Moko app launcher."
+printf '\n' >> "$APP_DIR/app/launch.cjs"
+cat "$SCRIPT_DIR/patches/desktop.cjs" >> "$APP_DIR/app/launch.cjs"
+
 mv "$PAYLOAD/resources/app.asar" "$PAYLOAD/resources/app-original.asar"
 "${ASAR[@]}" pack "$APP_DIR" "$PAYLOAD/resources/app.asar" ||
   die "Cannot save the patched app. Check free disk space and try again."
@@ -288,6 +296,8 @@ download "$ARCHIVE" && download SHASUMS256.txt ||
 "$ZIP" x "$WORK/$ARCHIVE" -y -o"$ELECTRON_DIR" >/dev/null ||
   die "Cannot unpack Electron. Check free disk space and try again."
 chmod +x "$ELECTRON_DIR"/{electron,chrome_crashpad_handler,chrome-sandbox}
+mv "$ELECTRON_DIR/electron" "$ELECTRON_DIR/moko"
+install -m 644 "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" "$ELECTRON_DIR/resources/moko.png"
 mv "$PAYLOAD/resources/"* "$ELECTRON_DIR/resources/"
 
 echo "[4/4] Installing Moko and adding it to your applications…"
@@ -306,21 +316,26 @@ else
   chmod +x "$TARGET/bin/moko"
 fi
 
-# Desktop sessions may not have ~/.local/bin on PATH. Resolve both Exec lines
-# at install time, leaving the repository's portable desktop entry intact.
-python3 - "$SCRIPT_DIR/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop" "$LOCAL_BIN/moko" <<'PY'
+# Resolve the launcher outside PATH and the icon for process monitors like
+# rproc that skip 256x256 directories when looking up themed icons.
+python3 - "$SCRIPT_DIR/share/applications/moko.desktop" "$LOCAL_APPS/moko.desktop" "$LOCAL_BIN/moko" "$LOCAL_ICONS/moko.png" <<'PY'
 from pathlib import Path
 import sys
 
-template, desktop, launcher = sys.argv[1:]
+template, desktop, launcher, icon = sys.argv[1:]
 # Exec quoting is parsed after desktop string escapes.
 quoted = ''.join('\\' + c if c in '\\`"$' else c for c in launcher)
 quoted = quoted.replace('\\', '\\\\').replace('%', '%%')
 entry = Path(template).read_text(encoding='utf-8')
+entry = entry.replace('Icon=moko', 'Icon=' + icon.replace('\\', '\\\\'))
 Path(desktop).write_text(entry.replace('Exec=moko', f'Exec="{quoted}"'), encoding='utf-8')
 PY
 install -m 644 "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" "$LOCAL_ICONS/moko.png"
 ln -sfn "$TARGET/bin/moko" "$LOCAL_BIN/moko"
+python3 "$SCRIPT_DIR/install-thumbnails.py" "$HOME/.local/share"
+if ! update-mime-database "$HOME/.local/share/mime"; then
+  echo "Install shared-mime-info and rerun setup to enable .moko thumbnails." >&2
+fi
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$LOCAL_APPS" >/dev/null 2>&1 || true
 fi

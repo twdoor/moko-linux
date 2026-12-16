@@ -15,7 +15,7 @@ if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
 fi
 
 source "$HERE/password-store.sh"
-args=("--ozone-platform=$platform")
+args=("--ozone-platform=$platform" --class=moko)
 auto_store=true
 for arg in "$@"; do
   case "$arg" in
@@ -41,4 +41,6 @@ if [[ -d /sys/module/nvidia ]]; then
   fi
 fi
 
-exec "$ROOT/electron" "${args[@]}" "$@"
+runtime="$ROOT/moko"
+[[ -x "$runtime" ]] || runtime="$ROOT/electron"
+exec "$runtime" "${args[@]}" "$@"

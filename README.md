@@ -40,6 +40,12 @@ Keep the extracted files together until setup finishes. You can delete the ZIP a
 
 </details>
 
+## Desktop integration
+
+Setup installs Moko with its own process name (`moko`) and window icon. It also registers `.moko` drawings so Nautilus and Luciole can show the preview saved inside each file. The thumbnailer runs without starting Moko. If Python Pillow is installed, it scales the preview to the requested size.
+
+If previews are missing, restart the file manager and check that thumbnails are enabled. Setup uses `update-mime-database` from `shared-mime-info` to register the file type. Luciole also needs Bubblewrap to run installed thumbnailers. Drawings without an embedded `preview.png` keep their file icon.
+
 ## Sign-in
 
 The launcher checks your session’s D-Bus services each time Moko starts. It prefers Secret Service (including oo7 and GNOME Keyring), then KWallet 6, then KWallet 5. Electron calls the Secret Service backend `gnome-libsecret`, even when oo7 provides it. If you already have a working provider, you don’t need to install another one.

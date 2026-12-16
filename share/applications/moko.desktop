@@ -6,7 +6,7 @@ Exec=moko %F
 Icon=moko
 Terminal=false
 Categories=Graphics;2DGraphics;RasterGraphics;
-StartupWMClass=Moko
+StartupWMClass=moko
 MimeType=application/x-moko;image/x-psd;image/vnd.adobe.photoshop;image/png;image/jpeg;image/tiff;image/webp;image/bmp;image/svg+xml;
 Actions=new-window;
 
