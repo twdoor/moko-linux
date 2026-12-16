@@ -14,10 +14,21 @@ if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
   platform="wayland"
 fi
 
-args=(
-  --password-store=gnome-libsecret
-  "--ozone-platform=$platform"
-)
+source "$HERE/password-store.sh"
+args=("--ozone-platform=$platform")
+auto_store=true
+for arg in "$@"; do
+  case "$arg" in
+    --) break ;;
+    --password-store=*) auto_store=false; break ;;
+  esac
+done
+if [[ "$auto_store" == true ]]; then
+  store="$(moko_password_store)"
+  if [[ -n "$store" ]]; then
+    args+=("--password-store=$store")
+  fi
+fi
 
 # On NVIDIA, Wayland can show a stale splash screen if Chromium also uses
 # Vulkan for compositing. Select Vulkan only for ANGLE there. X11 needs

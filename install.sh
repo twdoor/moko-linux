@@ -50,7 +50,7 @@ echo "Moko for Linux · unofficial installer"
 (( EUID != 0 )) || die "Run this as your desktop user, without sudo."
 [[ $(uname -sm) == 'Linux x86_64' ]] || die "This installer needs a 64-bit Intel or AMD Linux PC."
 
-for file in bin/moko share/applications/moko.desktop share/icons/hicolor/256x256/apps/moko.png \
+for file in bin/moko bin/password-store.sh share/applications/moko.desktop share/icons/hicolor/256x256/apps/moko.png \
             patches/float16.js patches/pen-pressure.js; do
   [[ -f "$SCRIPT_DIR/$file" ]] ||
     die "Missing $file. Download and extract the whole project, or use the curl command in the README."
@@ -300,6 +300,7 @@ fi
 mv -T "$ELECTRON_DIR" "$RUNTIME"
 
 if [[ "$SCRIPT_DIR" != "$TARGET" ]]; then
+  install -m 644 "$SCRIPT_DIR/bin/password-store.sh" "$TARGET/bin/password-store.sh"
   install -m 755 "$SCRIPT_DIR/bin/moko" "$TARGET/bin/moko"
 else
   chmod +x "$TARGET/bin/moko"
@@ -327,3 +328,6 @@ fi
 echo
 echo "Moko is installed. Open your applications menu and search for Moko."
 echo "You can also run \"$LOCAL_BIN/moko\" in a terminal."
+
+source "$TARGET/bin/password-store.sh"
+moko_password_store >/dev/null

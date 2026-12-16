@@ -40,6 +40,23 @@ Keep the extracted files together until setup finishes. You can delete the ZIP a
 
 </details>
 
+## Sign-in
+
+The launcher checks your session’s D-Bus services each time Moko starts. It prefers Secret Service (including oo7 and GNOME Keyring), then KWallet 6, then KWallet 5. Electron calls the Secret Service backend `gnome-libsecret`, even when oo7 provides it. If you already have a working provider, you don’t need to install another one.
+
+**Moko opens without a sign-in prompt?** Make sure your keyring is running and unlocked. Setup can detect services that start on demand, but it can’t tell whether the keyring is unlocked.
+
+On CachyOS or Arch with Hyprland, quit Moko and run these commands in your desktop session if you have no provider installed.
+
+```bash
+sudo pacman -S --needed gnome-keyring libsecret
+gnome-keyring-daemon --start --components=secrets
+```
+
+Open Moko again and unlock the keyring if prompted. If the problem returns after logging out, configure your session to start GNOME Keyring at login. You don’t need to reinstall Moko.
+
+To override detection, quit Moko and launch it with a specific backend, for example `~/.local/bin/moko --password-store=kwallet6` (use `kwallet5` for Plasma 5). This applies to that launch only. Switching stores may require signing in again. Moko rejects Electron’s `basic_text` backend.
+
 ## Help
 
 **Missing a command?** Setup uses Bash, 7-Zip (`7z` or `7zz`), Python 3, and `npx` (included with npm) or `asar`. The quick install also uses curl and tar. If you already downloaded the ZIP, wget can replace curl.
