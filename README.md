@@ -6,23 +6,23 @@ Run [Moko](https://moko.art/) on a 64-bit Intel or AMD Linux PC (x86_64).
 
 ## Install
 
-1. **Download the Windows x64 installer** from [Moko](https://moko.art/) and leave the `.exe` in your Downloads folder. You don’t need to run it.
-2. **Open a terminal**, paste this command and press Enter. Run it as your usual user, without `sudo`.
+1. **Open a terminal**, paste this command and press Enter. Run it as your usual user, without `sudo`.
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/twdoor/moko-linux/master/get.sh | bash
    ```
 
-3. **Choose your file**, then press Enter.
-   - **One file listed?** Press Enter to use it.
-   - **Several files?** Type the number beside the one you want.
-   - **File missing?** Drag the `.exe` into the terminal or paste its path.
-4. **Open Moko** from your applications menu when setup finishes. Sign in with your Moko account.
+2. Choose **Install Moko**, then **Download and install**. Setup fetches the Windows x64 installer from [Cubebrush](https://cubebrush.co/apps/moko/download), extracts it without running it, and deletes the temporary download when done.
+3. **Open Moko** from your applications menu when setup finishes. Sign in with your Moko account.
 
-The command downloads and runs [this installer](get.sh) from GitHub. It needs an internet connection. If setup lists missing packages, run the command it prints, then repeat step 2.
+Use **↑** and **↓** to move, **Enter** to select, **Esc** to go back, or **q** to quit.
+
+**Already have the installer, or the download failed?** Choose **Install from file**. Pick a Moko `.exe` from Downloads or choose **Paste a path** and drag the file into the terminal. Setup leaves your copy unchanged.
+
+The command downloads and runs [this installer](get.sh) from GitHub. It needs an internet connection even with a local `.exe`. If setup lists missing packages, run the command it prints, then repeat step 1.
 
 <details>
-<summary>Prefer to download the installer yourself?</summary>
+<summary>Prefer to run the setup script from a ZIP?</summary>
 
 [Download the project ZIP](https://github.com/twdoor/moko-linux/archive/refs/heads/master.zip), extract it, and open the extracted folder. Right-click inside the folder, choose **Open in Terminal**, and run:
 
@@ -39,6 +39,13 @@ bash install.sh "$HOME/Downloads/Moko-1.0.0-windows-x64-setup.exe"
 Keep the extracted files together until setup finishes. You can delete the ZIP and extracted folder afterwards.
 
 </details>
+
+## Update or remove
+
+Save your work, quit Moko, and run the [install command](#install) again. The menu detects the copy in `~/.local/share/moko-linux`.
+
+- **Update Moko** checks the official Windows download. If the version matches, choose **Reinstall** to refresh the Linux fixes and launcher. You can also use **Install from file** to select a specific version.
+- **Remove Moko** asks for confirmation before removing the app, launcher, menu entry, icon, and thumbnail support. Your drawings, Moko profile, and personal downloads stay in place.
 
 ## Desktop integration
 
@@ -127,8 +134,6 @@ sudo pacman -S --needed curl tar 7zip python npm
 </details>
 
 **Can’t find Moko in the menu?** Run `~/.local/bin/moko` in a terminal. You can also run `moko` if `~/.local/bin` is on your PATH.
-
-**Updating or reinstalling?** Save your work, quit Moko, then repeat the install steps with the Windows installer you want to use. The app lives in `~/.local/share/moko-linux`. Setup leaves your drawings and Moko profile alone.
 
 **Unsupported version?** Tested with Moko 1.0.0 and Electron 43.8.7. If a new build changes the code the patches need, setup stops before replacing the installed app.
 

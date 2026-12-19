@@ -9,6 +9,8 @@ LOCAL_BIN="$HOME/.local/bin"
 LOCAL_APPS="$HOME/.local/share/applications"
 LOCAL_ICONS="$HOME/.local/share/icons/hicolor/256x256/apps"
 RUNTIME="$TARGET/opt/moko/electron"
+WINDOWS_URL="https://cubebrush.co/apps/moko/download/windows"
+AGENT="moko-linux/1.0 (+https://github.com/twdoor/moko-linux)"
 
 die() { echo "Moko setup stopped. $*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -16,7 +18,7 @@ has() { command -v "$1" >/dev/null 2>&1; }
 case "${1:-}" in
   -h|--help)
     echo "Usage: ./install.sh [path/to/Moko-setup.exe]"
-    echo "Run without arguments to choose the Windows installer."
+    echo "Run without arguments to install, update or remove Moko."
     echo "Moko will be installed in $TARGET"
     exit 0 ;;
 esac
@@ -35,6 +37,7 @@ if [ "$#" -eq 0 ] && [ ! -t 0 ] && [ "${MOKO_INSTALL_IN_TERMINAL:-0}" != "1" ]; 
       footclient|foot|kitty) term_args=() ;;
       *)                 term_args=(-e) ;;
     esac
+    # shellcheck disable=SC2016 # The new terminal expands $1 and $status.
     exec "$t" "${term_args[@]}" bash -c '
       MOKO_INSTALL_IN_TERMINAL=1 bash "$1"
       status=$?
@@ -46,9 +49,102 @@ if [ "$#" -eq 0 ] && [ ! -t 0 ] && [ "${MOKO_INSTALL_IN_TERMINAL:-0}" != "1" ]; 
   die "no terminal emulator found (run this script from a terminal)"
 fi
 
-echo "Moko for Linux · unofficial installer"
 (( EUID != 0 )) || die "Run this as your desktop user, without sudo."
 [[ $(uname -sm) == 'Linux x86_64' ]] || die "This installer needs a 64-bit Intel or AMD Linux PC."
+
+# Accept literal paths, terminal drag-and-drop quoting and local file URLs.
+clean_path() {
+  python3 - "$1" <<'PY'
+import os, shlex, sys
+from urllib.parse import unquote, urlsplit
+
+path = sys.argv[1]
+if not os.path.isfile(path):
+    path = path.strip()
+    try:
+        parts = shlex.split(path)
+    except ValueError:
+        parts = []
+    if len(parts) == 1 and not os.path.isfile(path):
+        path = parts[0]
+    if path.startswith('file://'):
+        url = urlsplit(path)
+        if url.netloc in ('', 'localhost'):
+            path = unquote(url.path)
+    path = os.path.expanduser(path)
+print(os.path.abspath(path) if path else '')
+PY
+}
+
+# Require the layout produced by this installer, including the original
+# archive. Never follow a redirected runtime directory during removal.
+is_installed() {
+  [[ ! -L "$TARGET/opt" && ! -L "$TARGET/opt/moko" && ! -L "$RUNTIME" &&
+     -f "$RUNTIME/resources/app-original.asar" && -f "$RUNTIME/resources/app.asar" &&
+     ( -x "$RUNTIME/moko" || -x "$RUNTIME/electron" ) ]]
+}
+
+check_running() {
+  local binary process
+  for binary in "$RUNTIME/moko" "$RUNTIME/electron"; do
+    [[ -x "$binary" ]] || continue
+    for process in /proc/[0-9]*/exe; do
+      if [[ "$process" -ef "$binary" ]]; then
+        die "Save your drawings, quit Moko, then run setup again."
+      fi
+    done
+  done
+}
+
+lock_setup() {
+  if has flock; then
+    exec 9<"$TARGET/opt/moko"
+    flock -n 9 || die "Another Moko setup is already running. Wait for it to finish."
+  fi
+}
+
+refresh_desktop() {
+  if [[ -d "$HOME/.local/share/mime" ]] && ! update-mime-database "$HOME/.local/share/mime"; then
+    echo "Install shared-mime-info to refresh .moko file associations." >&2
+  fi
+  if has update-desktop-database; then
+    update-desktop-database "$LOCAL_APPS" >/dev/null 2>&1 || true
+  fi
+}
+
+remove_moko() {
+  lock_setup
+  is_installed || die "Cannot identify a Moko installation in $TARGET."
+  check_running
+  # The menu entry, file type and thumbnails are shared between targets.
+  # Leave them alone if the launcher now points at another installation.
+  if [[ -L "$LOCAL_BIN/moko" && $(readlink "$LOCAL_BIN/moko") == "$TARGET/bin/moko" ]]; then
+    rm -f -- "$LOCAL_BIN/moko" "$LOCAL_APPS/moko.desktop" "$LOCAL_ICONS/moko.png" \
+      "$HOME/.local/share/mime/packages/moko.xml" "$HOME/.local/share/thumbnailers/moko.thumbnailer"
+    refresh_desktop
+  fi
+  rm -rf -- "$RUNTIME"
+  # An older setup may live inside the project checkout. Keep its sources.
+  if [[ ! -e "$TARGET/install.sh" && ! -L "$TARGET/bin" ]]; then
+    rm -f -- "$TARGET/bin/moko" "$TARGET/bin/password-store.sh"
+  fi
+  rmdir -- "$TARGET/opt/moko" "$TARGET/opt" "$TARGET/bin" "$TARGET" 2>/dev/null || :
+  echo "Moko removed. Your drawings and profile are unchanged."
+}
+
+ACTION=
+EXE=
+if (( $# == 0 )); then
+  [[ -f "$SCRIPT_DIR/menu.sh" ]] || die "Missing menu.sh. Extract the whole project and try again."
+  source "$SCRIPT_DIR/menu.sh"
+  choose_action
+fi
+
+printf '%sMoko for Linux%s  ·  Unofficial setup\n' "${bold:-}" "${reset:-}"
+if [[ $ACTION == remove ]]; then
+  remove_moko
+  exit 0
+fi
 
 for file in install-thumbnails.py bin/moko bin/password-store.sh share/applications/moko.desktop share/icons/hicolor/256x256/apps/moko.png \
             share/mime/packages/moko.xml share/thumbnailers/moko.py patches/desktop.cjs \
@@ -100,105 +196,18 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
-# Accept literal paths, terminal drag-and-drop quoting and local file URLs.
-clean_path() {
-  python3 - "$1" <<'PY'
-import os, shlex, sys
-from urllib.parse import unquote, urlsplit
-
-path = sys.argv[1]
-if not os.path.isfile(path):
-    path = path.strip()
-    try:
-        parts = shlex.split(path)
-    except ValueError:
-        parts = []
-    if len(parts) == 1 and not os.path.isfile(path):
-        path = parts[0]
-    if path.startswith('file://'):
-        url = urlsplit(path)
-        if url.netloc in ('', 'localhost'):
-            path = unquote(url.path)
-    path = os.path.expanduser(path)
-print(os.path.abspath(path) if path else '')
-PY
-}
-
-choose_installer() {
-  local downloads="$HOME/Downloads" configured answer i file
-  if has xdg-user-dir; then
-    configured="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
-    if [[ -d "$configured" && "$configured" != "$HOME" ]]; then
-      downloads="$configured"
-    fi
-  fi
-  local files=()
-  for file in "$downloads"/[Mm][Oo][Kk][Oo]*.[Ee][Xx][Ee]; do
-    [[ -f "$file" ]] && files+=("$file")
-  done
-
-  echo "Use the official Moko Windows x64 installer (.exe) from https://moko.art/"
-  echo "Setup extracts it without running it. Press Ctrl+C to cancel."
-  for i in "${!files[@]}"; do
-    printf '  %d) %s\n' "$((i+1))" "${files[i]}"
-  done
-  if (( ${#files[@]} == 1 )); then
-    echo "Press Enter to use this file, or drop another .exe here."
-  elif (( ${#files[@]} > 1 )); then
-    echo "Type the number of the file to use, or drop another .exe here."
-  else
-    echo "Drag the .exe into this terminal or paste its path, then press Enter."
-  fi
-  while true; do
-    read -r -p "Moko installer > " answer || die "No file selected."
-    if [[ -z "$answer" && ${#files[@]} == 1 ]]; then answer=1; fi
-    if (( ${#files[@]} )) && [[ "$answer" =~ ^[1-9][0-9]{0,5}$ ]]; then
-      if (( answer > ${#files[@]} )); then
-        echo "Choose a number from the list or drag the .exe here."
-        continue
-      fi
-      answer="${files[answer-1]}"
-    fi
-    EXE="$(clean_path "$answer")"
-    if [[ ! -f "$EXE" ]]; then
-      echo "File not found. Drop the downloaded .exe here and press Enter."
-    elif [[ "${EXE,,}" != *.exe ]]; then
-      echo "Choose the Windows .exe file, not a ZIP or Mac installer."
-    else
-      return 0
-    fi
-  done
-}
-
 if (( $# )); then
   EXE="$(clean_path "$1")"
   [[ -f "$EXE" ]] || die "File not found: $1"
   [[ "${EXE,,}" == *.exe ]] || die "Choose the Moko Windows installer ending in .exe."
-else
-  choose_installer
 fi
-
-check_running() {
-  local binary process
-  for binary in "$RUNTIME/moko" "$RUNTIME/electron"; do
-    [[ -x "$binary" ]] || continue
-    for process in /proc/[0-9]*/exe; do
-      if [[ "$process" -ef "$binary" ]]; then
-        die "Save your drawings, quit Moko, then run setup again."
-      fi
-    done
-  done
-}
 check_running
 [[ ! -e "$LOCAL_BIN/moko" || -L "$LOCAL_BIN/moko" ]] ||
   die "$LOCAL_BIN/moko already exists. Move it out of the way first."
 
 # Build beside the final runtime so replacing it only requires renames.
 mkdir -p "$TARGET/opt/moko" || die "Cannot write to $TARGET. Check the folder permissions."
-if has flock; then
-  exec 9<"$TARGET/opt/moko"
-  flock -n 9 || die "Another Moko setup is already running. Wait for it to finish."
-fi
+lock_setup
 WORK="$(mktemp -d "$TARGET/opt/moko/.setup-XXXXXXXX")"
 cleanup() {
   local status=$?
@@ -221,7 +230,35 @@ PAYLOAD="$WORK/payload"
 APP_DIR="$WORK/app"
 ELECTRON_DIR="$WORK/electron"
 
-echo "[1/4] Opening ${EXE##*/}…"
+step=0
+total=4
+progress() {
+  step=$((step+1))
+  printf '  %s[%d/%d]%s  %s\n' "${accent:-}" "$step" "$total" "${reset:-}" "$1"
+}
+
+download() {
+  local url=$1 destination=$2
+  if has curl; then
+    local meter=--progress-bar
+    [[ -t 2 && $destination != */SHASUMS256.txt ]] || meter=--silent
+    curl -fSL --proto '=https' "$meter" --retry 2 -A "$AGENT" -o "$destination" "$url"
+  else
+    wget --https-only -nv -U "$AGENT" -O "$destination" "$url"
+  fi
+}
+
+if [[ $ACTION == download ]]; then
+  total=5
+  progress "Downloading the Windows x64 installer from Cubebrush…"
+  EXE="$WORK/Moko-setup.exe"
+  if ! download "$WINDOWS_URL" "$EXE" || [[ $(head -c 2 "$EXE") != MZ ]]; then
+    die "Download failed. Get the Windows .exe at https://cubebrush.co/apps/moko/download and choose Install from file."
+  fi
+fi
+
+filename=${EXE##*/}
+progress "Opening ${filename//[[:cntrl:]]/?}…"
 "$ZIP" x "$EXE" -y -o"$PAYLOAD" > /dev/null 2>&1 ||
   die "Cannot open this file. Download the Moko Windows x64 installer again."
 NESTED="$(find "$PAYLOAD" -type f -name 'app-*.7z' -print -quit)"
@@ -234,7 +271,7 @@ VER="$(tr -d '[:space:]' < "$PAYLOAD/version")"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] ||
   die "Cannot identify the Electron version in this installer."
 
-echo "[2/4] Applying Linux drawing and tablet fixes…"
+progress "Applying Linux drawing and tablet fixes…"
 "${ASAR[@]}" extract "$PAYLOAD/resources/app.asar" "$APP_DIR" ||
   die "Cannot unpack Moko. Check that npm can reach the internet and that you have free space."
 
@@ -275,19 +312,12 @@ mv "$PAYLOAD/resources/app.asar" "$PAYLOAD/resources/app-original.asar"
 "${ASAR[@]}" pack "$APP_DIR" "$PAYLOAD/resources/app.asar" ||
   die "Cannot save the patched app. Check free disk space and try again."
 
-echo "[3/4] Downloading and verifying Electron $VER…"
-download() {
-  local url="https://github.com/electron/electron/releases/download/v$VER/$1"
-  if has curl; then
-    curl -fSL --progress-bar --retry 2 -o "$WORK/$1" "$url"
-  else
-    wget -nv -O "$WORK/$1" "$url"
-  fi
-}
-
+progress "Downloading and verifying Electron $VER…"
+BASE="https://github.com/electron/electron/releases/download/v$VER"
 ARCHIVE="electron-v$VER-linux-x64.zip"
-download "$ARCHIVE" && download SHASUMS256.txt ||
+if ! download "$BASE/$ARCHIVE" "$WORK/$ARCHIVE" || ! download "$BASE/SHASUMS256.txt" "$WORK/SHASUMS256.txt"; then
   die "Could not download Electron $VER from GitHub. Check your connection and try again."
+fi
 (
   cd "$WORK"
   grep -F " *$ARCHIVE" SHASUMS256.txt | sha256sum --check --status
@@ -300,7 +330,7 @@ mv "$ELECTRON_DIR/electron" "$ELECTRON_DIR/moko"
 install -m 644 "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" "$ELECTRON_DIR/resources/moko.png"
 mv "$PAYLOAD/resources/"* "$ELECTRON_DIR/resources/"
 
-echo "[4/4] Installing Moko and adding it to your applications…"
+progress "Installing Moko and adding it to your applications…"
 check_running
 mkdir -p "$LOCAL_BIN" "$LOCAL_APPS" "$LOCAL_ICONS" "$TARGET/bin" ||
   die "Cannot create your application shortcuts. Check the permissions in ~/.local."
@@ -333,12 +363,7 @@ PY
 install -m 644 "$SCRIPT_DIR/share/icons/hicolor/256x256/apps/moko.png" "$LOCAL_ICONS/moko.png"
 ln -sfn "$TARGET/bin/moko" "$LOCAL_BIN/moko"
 python3 "$SCRIPT_DIR/install-thumbnails.py" "$HOME/.local/share"
-if ! update-mime-database "$HOME/.local/share/mime"; then
-  echo "Install shared-mime-info and rerun setup to enable .moko thumbnails." >&2
-fi
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "$LOCAL_APPS" >/dev/null 2>&1 || true
-fi
+refresh_desktop
 
 echo
 echo "Moko is installed. Open your applications menu and search for Moko."
