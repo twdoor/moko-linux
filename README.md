@@ -63,6 +63,40 @@ Open Moko again and unlock the keyring if prompted. If the problem returns after
 
 To override detection, quit Moko and launch it with a specific backend, for example `~/.local/bin/moko --password-store=kwallet6` (use `kwallet5` for Plasma 5). This applies to that launch only. Switching stores may require signing in again. Moko rejects Electron’s `basic_text` backend.
 
+## Troubleshooting
+
+**GPU acceleration is off or drawing is slow.** Moko paints with WebGPU, which runs on Vulkan. On Wayland, Chromium’s GPU sandbox can block the Vulkan driver on Fedora-based systems such as Bazzite, and its blocklist turns off the GL/Vulkan link WebGPU needs on AMD GPUs. The launcher already sets the switches that work around both. If Moko still reports software rendering, quit it and try these commands in a terminal, in order.
+
+1. Force WebGPU’s GL/Vulkan interop on Wayland:
+
+   ```bash
+   ~/.local/bin/moko --ozone-platform=wayland --use-angle=vulkan --enable-features=ForceEnableWebGpuInterop
+   ```
+
+2. If it still uses the CPU, turn off the GPU sandbox for this launch:
+
+   ```bash
+   ~/.local/bin/moko --ozone-platform=wayland --use-angle=vulkan --enable-features=ForceEnableWebGpuInterop --disable-gpu-sandbox
+   ```
+
+3. If Wayland still fails, try X11:
+
+   ```bash
+   ~/.local/bin/moko --ozone-platform=x11 --enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE --disable-gpu-sandbox
+   ```
+
+`--disable-gpu-sandbox` lowers the isolation of Moko’s GPU process, so use it only if the earlier commands don’t work. Arguments after `moko` come later and override the launcher’s defaults. A second `--enable-features` replaces the launcher’s one, so repeat the features shown above.
+
+The `--ozone-platform=wayland is not compatible with Vulkan` line Chromium prints is expected on Wayland and doesn’t mean WebGPU is off.
+
+**Still no GPU?** Check what Moko logged about WebGPU:
+
+```bash
+grep '"topic\":\"webgpu' ~/.config/Mokobrush/logs/app.log | tail -3
+```
+
+It shows whether WebGPU found no GPU (`no-adapter`), is unavailable (`no-webgpu`), started in software mode, or failed with an error. If `vulkaninfo --summary` doesn’t list your GPU, the problem is in the driver or distro rather than Moko.
+
 ## Help
 
 **Missing a command?** Setup uses Bash, 7-Zip (`7z` or `7zz`), Python 3, and `npx` (included with npm) or `asar`. The quick install also uses curl and tar. If you already downloaded the ZIP, wget can replace curl.
@@ -109,8 +143,8 @@ The Linux patches address three drawing issues:
 - The input loop drains queued pen events to prevent cut-off strokes.
 - [Pen pressure](patches/pen-pressure.js) fills in false zero readings while the pen stays down, so holding full pressure keeps depositing color.
 
-The [launcher](bin/moko) picks Wayland when available and X11 otherwise. On NVIDIA, it selects Vulkan for ANGLE on Wayland and also enables Chromium’s Vulkan integration on X11. Forcing Vulkan compositing on Wayland can freeze the splash screen.
+The [launcher](bin/moko) picks Wayland when available and X11 otherwise. On Wayland, it selects Vulkan for ANGLE and forces WebGPU’s GL/Vulkan interop on. On X11, it enables Chromium’s Vulkan integration. Without these switches, Moko paints on the CPU: Chromium’s GPU sandbox blocks the Vulkan driver on Fedora-based systems such as Bazzite, and Chromium’s blocklist turns off the interop on AMD GPUs. Forcing Vulkan compositing on Wayland can freeze the splash screen. If the switches aren’t enough, [Troubleshooting](#troubleshooting) lists fallbacks, including turning off the GPU sandbox for a single launch.
 
-Electron keeps its default sandbox settings. In testing on Fedora 45 with a GTX 1650, the renderer used a seccomp filter on Wayland and Xwayland. The GPU process ran without one.
+The launcher leaves Electron’s sandbox settings alone. In testing on Fedora 45 with a GTX 1650, the renderer used a seccomp filter on Wayland and Xwayland. The GPU process ran without one.
 
 </details>

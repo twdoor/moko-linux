@@ -30,15 +30,24 @@ if [[ "$auto_store" == true ]]; then
   fi
 fi
 
-# On NVIDIA, Wayland can show a stale splash screen if Chromium also uses
-# Vulkan for compositing. Select Vulkan only for ANGLE there. X11 needs
-# Chromium's Vulkan integration to expose the WebGPU adapter.
-if [[ -d /sys/module/nvidia ]]; then
-  if [[ "$platform" == wayland ]]; then
-    args+=(--use-angle=vulkan)
-  else
-    args+=(--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE)
-  fi
+# Moko paints with WebGPU, which Chromium runs on Vulkan. Without the
+# switches below, the canvas falls back to the CPU in two ways:
+# - Chromium creates the WebGPU Vulkan instance after the GPU sandbox starts.
+#   The sandbox only allows a few ICD files, and on Fedora-based systems such
+#   as Bazzite the preloaded drivers come from /lib64 while the ICD files name
+#   /usr/lib64. ANGLE on Vulkan starts Vulkan before the sandbox.
+# - While Chromium composites with GL, WebGPU needs GL/Vulkan interop, and
+#   Chromium's blocklist only allows it on NVIDIA 535+ and Intel Gen12+ with
+#   Mesa. AMD gets no adapter at all, so force the interop on.
+# On Wayland, select Vulkan only for ANGLE: Vulkan compositing can freeze the
+# splash screen on NVIDIA. On X11, Chromium composites with Vulkan, so WebGPU
+# doesn't need the interop.
+# Arguments passed to the launcher come later and take precedence. A second
+# --enable-features replaces this one, so repeat these features in it.
+if [[ "$platform" == wayland ]]; then
+  args+=(--use-angle=vulkan --enable-features=ForceEnableWebGpuInterop)
+else
+  args+=(--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE)
 fi
 
 runtime="$ROOT/moko"
